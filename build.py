@@ -4,10 +4,8 @@ here = pathlib.Path(__file__).parent
 subprocess.run([sys.executable, here/'export_board.py'], check=True, stdout=subprocess.DEVNULL)
 exe = shutil.which('openscad') or next(str(p) for p in pathlib.Path('C:/Program Files').glob('OpenSCAD*/openscad.com'))
 
-# The power box is always at the bottom; any other box can sit on it or on each other.
-TOP = ['strobe']                                       # boxes that can sit above the power box
-STACKERS = [(b, a) for b in ['power'] + TOP for a in TOP]
-CAPS = ['power'] + TOP
+# Stack order: the power box, then any number of strobe boxes, then optionally one relay box; a top ring; the cap.
+STACKERS = [(b, a) for b in ('power', 'strobe') for a in ('strobe', 'relay')] + [(b, 'top') for b in ('power', 'strobe', 'relay')]
 
 def scad(out, part, *a, **v):
     d = [x for k, s in v.items() for x in ('-D', f'{k}="{s}"')]
@@ -21,11 +19,10 @@ def volume(stl):
 
 checks = [('check_board_base', {})]
 for b, a in STACKERS:
-    checks += [(c, {'below': b, 'above': a}) for c in ('check_board_stacker', 'check_stacker_on', 'check_boards', 'check_stacker_cap', 'hold_cap')]
-    if b == 'power': checks += [(c, {'below': b, 'above': a}) for c in ('check_base_stacker', 'hold_stacker')]
-for b in CAPS:
-    checks += [(c, {'below': b}) for c in ('check_board_cap', 'hold_board')]
-    if b == 'power': checks += [('check_base_cap', {'below': b})]
+    v = {'below': b, 'above': a}
+    checks += [(c, v) for c in ('check_board_stacker', 'check_stacker_on', 'check_stacker_next', 'hold_next', 'hold_board')]
+    if a != 'top': checks += [('check_boards', v)]
+    if b == 'power': checks += [(c, v) for c in ('check_base_stacker', 'hold_stacker')]
 
 tmp = here/'_check.stl'; ok = True
 for c, v in checks:
@@ -37,11 +34,9 @@ tmp.unlink(missing_ok=True)
 
 stl = here/'stl'; stl.mkdir(exist_ok=True)
 for f in stl.glob('*.stl'): f.unlink()
-parts = [('base', 'base', {})] + [(f'stacker_{b}_{a}', 'stacker', {'below': b, 'above': a}) for b, a in STACKERS] \
-      + [(f'cap_{b}', 'cap', {'below': b}) for b in CAPS]
+parts = [('base', 'base', {})] + [(f'stacker_{b}_{a}', 'stacker', {'below': b, 'above': a}) for b, a in STACKERS] + [('cap', 'cap', {})]
 for name, p, v in parts:
-    r = scad(stl/f'{name}.stl', p, '--export-format', 'binstl', **v)
-    print('wrote', f'stl/{name}.stl', *[l.strip() for l in r.stderr.splitlines() if 'Genus' in l])
-cams = {'stack': '36,31,10,62,0,325,260', 'exploded': '36,31,60,70,0,215,480'}
+    scad(stl/f'{name}.stl', p, '--export-format', 'binstl', **v); print('wrote', f'stl/{name}.stl')
+cams = {'stack': '36,31,22,62,0,325,300', 'exploded': '36,31,105,70,0,215,820'}
 for p, c in cams.items(): scad(here/f'{p}.png', p, f'--camera={c}', '--imgsize=1200,900', '--render', '--colorscheme=Tomorrow')
 sys.exit(not ok)
